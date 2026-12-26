@@ -49,4 +49,7 @@ const userSchema = new Schema<IUser>(
   { timestamps: true, collection: 'users' },
 );
 
+userSchema.index({ status: 1, bloodGroup: 1, district: 1, upazila: 1 });
+userSchema.index({ status: 1, district: 1, upazila: 1 });
+
 export const UserModel = mongoose.models.User || mongoose.model<IUser>('User', userSchema);

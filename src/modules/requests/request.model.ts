@@ -57,6 +57,10 @@ const donationRequestSchema = new Schema<IDonationRequest>(
   { timestamps: true, collection: 'donationRequests' },
 );
 
+donationRequestSchema.index({ status: 1, createdAt: -1 });
+donationRequestSchema.index({ requesterId: 1, createdAt: -1 });
+donationRequestSchema.index({ recipientDistrict: 1, recipientUpazila: 1, status: 1 });
+
 export const DonationRequestModel =
   mongoose.models.DonationRequest ||
   mongoose.model<IDonationRequest>('DonationRequest', donationRequestSchema);
