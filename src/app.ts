@@ -14,6 +14,7 @@ import { analyticsRoutes } from './modules/analytics/analytics.routes.js';
 import { contactRoutes } from './modules/contact/contact.routes.js';
 import { aiRoutes } from './modules/ai/ai.routes.js';
 import { uploadRoutes } from './modules/upload/upload.routes.js';
+import { geoRoutes } from './modules/geo/geo.routes.js';
 import { globalErrorHandler, notFoundHandler } from './middlewares/error.middleware.js';
 
 export function createApp(): Application {
@@ -108,6 +109,7 @@ export function createApp(): Application {
   app.use('/api/contact', contactRoutes);
   app.use('/api/ai', aiRoutes);
   app.use('/api/upload', uploadRoutes);
+  app.use('/api/geo', geoRoutes);
 
   app.use(notFoundHandler);
   app.use(globalErrorHandler);
