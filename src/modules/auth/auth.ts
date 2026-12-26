@@ -4,6 +4,7 @@ import { jwt, bearer } from 'better-auth/plugins';
 import { createAuthMiddleware, APIError } from 'better-auth/api';
 import type { Db, MongoClient } from 'mongodb';
 import { env } from '../../config/env.js';
+import { isSafeAvatarUrl } from '../../utils/security.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const VALID_BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
@@ -101,6 +102,9 @@ function createAuthInstance(db: Db, client: MongoClient) {
           }
           if (body.bloodGroup && !VALID_BLOOD_GROUPS.includes(String(body.bloodGroup).trim().toUpperCase())) {
             throw new APIError('BAD_REQUEST', { message: 'Invalid blood group selected.' });
+          }
+          if (typeof body.image === 'string' && body.image && !isSafeAvatarUrl(body.image)) {
+            throw new APIError('BAD_REQUEST', { message: 'Invalid avatar URL.' });
           }
         }
         if (ctx.path === '/update-user') {

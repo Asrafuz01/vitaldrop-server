@@ -2,6 +2,7 @@ import { Request, Response, Router } from 'express';
 import crypto from 'node:crypto';
 import Stripe from 'stripe';
 import SSLCommerzPayment from 'sslcommerz-lts';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { requireAuth } from '../../middlewares/auth.middleware.js';
 import { validateRequest } from '../../middlewares/validate.middleware.js';
@@ -122,6 +123,9 @@ router.post(
     if (!stripe) throw new AppError(503, 'Stripe key is not configured.');
     const paymentIntentId = String(req.body.paymentIntentId || '');
     const fundingId = String(req.body.fundingId || '');
+    if (!paymentIntentId || !mongoose.Types.ObjectId.isValid(fundingId)) {
+      throw new AppError(400, 'Valid fundingId and paymentIntentId are required.');
+    }
     const fund = await FundingModel.findById(fundingId);
     if (!fund) throw new AppError(404, 'Funding record not found.');
     if (fund.userId.toString() !== req.user!._id.toString() && req.user!.role !== 'admin') {
@@ -133,13 +137,28 @@ router.post(
     if (intent.status !== 'succeeded') {
       throw new AppError(400, `Payment not succeeded (${intent.status}).`);
     }
-    if (intent.amount_received < fund.amount * 100) {
-      throw new AppError(400, 'Amount mismatch.');
+    if (
+      intent.metadata?.fundingId !== fund._id.toString() ||
+      intent.metadata?.userId !== fund.userId.toString()
+    ) {
+      throw new AppError(400, 'PaymentIntent does not match this funding record.');
     }
-    fund.status = 'paid';
-    fund.gatewayResponse = { stripePaymentIntentId: intent.id };
-    await fund.save();
-    res.json({ success: true, message: 'Thank you for your generous donation!', data: fund });
+    if ((intent.currency || '').toLowerCase() !== 'bdt') {
+      throw new AppError(400, `Unexpected currency: ${intent.currency}`);
+    }
+    if ((intent.amount_received || intent.amount) < fund.amount * 100) {
+      throw new AppError(400, 'Verified amount is less than the funding record amount.');
+    }
+    const updated = await FundingModel.findOneAndUpdate(
+      { _id: fund._id, status: 'pending' },
+      { $set: { status: 'paid', gatewayResponse: { stripePaymentIntentId: intent.id } } },
+      { new: true },
+    );
+    res.json({
+      success: true,
+      message: 'Thank you for your generous donation!',
+      data: updated || fund,
+    });
   }),
 );
 
@@ -163,26 +182,31 @@ router.post(
       status: 'pending',
     });
 
-    const resp = (await sslcz.init({
-      total_amount: amount,
-      currency: 'BDT',
-      tran_id: transactionId,
-      success_url: `${env.SERVER_URL}/api/funding/sslcommerz/success`,
-      fail_url: `${env.SERVER_URL}/api/funding/sslcommerz/fail`,
-      cancel_url: `${env.SERVER_URL}/api/funding/sslcommerz/cancel`,
-      ipn_url: `${env.SERVER_URL}/api/funding/sslcommerz/ipn`,
-      shipping_method: 'NO',
-      product_name: 'VitalDrop Blood Network Fund',
-      product_category: 'Donation',
-      product_profile: 'non-physical-goods',
-      cus_name: req.user!.name,
-      cus_email: req.user!.email,
-      cus_add1: req.user!.district || 'Dhaka',
-      cus_city: req.user!.district || 'Dhaka',
-      cus_postcode: '1200',
-      cus_country: 'Bangladesh',
-      cus_phone: '01700000000',
-    })) as { GatewayPageURL?: string; failedreason?: string };
+    const resp = (await Promise.race([
+      sslcz.init({
+        total_amount: amount,
+        currency: 'BDT',
+        tran_id: transactionId,
+        success_url: `${env.SERVER_URL}/api/funding/sslcommerz/success`,
+        fail_url: `${env.SERVER_URL}/api/funding/sslcommerz/fail`,
+        cancel_url: `${env.SERVER_URL}/api/funding/sslcommerz/cancel`,
+        ipn_url: `${env.SERVER_URL}/api/funding/sslcommerz/ipn`,
+        shipping_method: 'NO',
+        product_name: 'VitalDrop Blood Network Fund',
+        product_category: 'Donation',
+        product_profile: 'non-physical-goods',
+        cus_name: req.user!.name,
+        cus_email: req.user!.email,
+        cus_add1: req.user!.district || 'Dhaka',
+        cus_city: req.user!.district || 'Dhaka',
+        cus_postcode: '1200',
+        cus_country: 'Bangladesh',
+        cus_phone: '01700000000',
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new AppError(504, 'SSLCommerz gateway timed out.')), 15000),
+      ),
+    ])) as { GatewayPageURL?: string; failedreason?: string };
 
     if (!resp?.GatewayPageURL) {
       throw new AppError(502, resp?.failedreason || 'Failed to initiate SSLCommerz session.');
@@ -200,18 +224,20 @@ async function verifySsl(body: Record<string, unknown>) {
   if (!fund) return false;
   if (fund.status === 'paid') return true;
   const validation = (await getSsl().validate({ val_id: valId })) as Record<string, unknown>;
+  const currency = String(validation?.currency_type || validation?.currency || 'BDT').toUpperCase();
   const ok =
     ['VALID', 'VALIDATED'].includes(String(validation?.status || '').toUpperCase()) &&
     String(validation?.tran_id || '') === tranId &&
+    currency === 'BDT' &&
     Number(validation?.currency_amount ?? validation?.amount ?? 0) + 0.01 >= fund.amount;
   if (!ok) {
-    fund.status = 'failed';
-    await fund.save();
+    await FundingModel.updateOne({ _id: fund._id, status: 'pending' }, { $set: { status: 'failed' } });
     return false;
   }
-  fund.status = 'paid';
-  fund.gatewayResponse = validation;
-  await fund.save();
+  await FundingModel.findOneAndUpdate(
+    { _id: fund._id, status: 'pending' },
+    { $set: { status: 'paid', gatewayResponse: validation } },
+  );
   return true;
 }
 
@@ -273,14 +299,21 @@ router.post(
     if (fund.status === 'paid') return res.json({ success: true, data: fund });
 
     if (action === 'fail') {
-      fund.status = 'failed';
-      await fund.save();
+      await FundingModel.updateOne({ _id: fund._id, status: 'pending' }, { $set: { status: 'failed' } });
       return res.json({ success: false, message: 'Simulated payment failed.' });
     }
-    fund.status = 'paid';
-    fund.gatewayResponse = { mode: 'sandbox-demo', channel, verifiedAt: new Date().toISOString() };
-    await fund.save();
-    res.json({ success: true, message: 'Thank you for supporting VitalDrop!', data: fund });
+    const updated = await FundingModel.findOneAndUpdate(
+      { _id: fund._id, status: 'pending' },
+      {
+        $set: {
+          status: 'paid',
+          gatewayResponse: { mode: 'sandbox-demo', channel, verifiedAt: new Date().toISOString() },
+        },
+      },
+      { new: true },
+    );
+    if (!updated) return res.status(400).json({ success: false, message: 'Transaction already closed.' });
+    res.json({ success: true, message: 'Thank you for supporting VitalDrop!', data: updated });
   }),
 );
 

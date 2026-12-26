@@ -8,7 +8,7 @@ import {
 } from '../../middlewares/auth.middleware.js';
 import { validateRequest } from '../../middlewares/validate.middleware.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
-import { safeContainsRegex } from '../../utils/security.js';
+import { isSafeAvatarUrl, safeContainsRegex } from '../../utils/security.js';
 import { AppError } from '../../utils/appError.js';
 import { UserModel } from './user.model.js';
 
@@ -17,7 +17,11 @@ const VALID_BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] as
 
 const updateProfileSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
-  avatar: z.string().url().or(z.literal('')).optional(),
+  avatar: z
+    .string()
+    .max(3_000_000)
+    .refine(isSafeAvatarUrl, 'Avatar must be a valid HTTP(S) URL or safe image upload.')
+    .optional(),
   bloodGroup: z.enum(VALID_BLOOD_GROUPS).optional(),
   district: z.string().trim().min(1).max(80).optional(),
   upazila: z.string().trim().min(1).max(80).optional(),

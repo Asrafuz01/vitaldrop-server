@@ -245,6 +245,7 @@ router.post(
 router.patch(
   '/:id/status',
   requireAuth,
+  requireActiveUser,
   validateRequest(statusUpdateSchema),
   asyncHandler(async (req: Request, res: Response) => {
     const id = String(req.params.id);
@@ -288,6 +289,7 @@ router.patch(
 router.patch(
   '/:id',
   requireAuth,
+  requireActiveUser,
   validateRequest(updateRequestSchema),
   asyncHandler(async (req: Request, res: Response) => {
     const id = String(req.params.id);
@@ -331,6 +333,7 @@ router.patch(
 router.delete(
   '/:id',
   requireAuth,
+  requireActiveUser,
   asyncHandler(async (req: Request, res: Response) => {
     const id = String(req.params.id);
     if (!mongoose.Types.ObjectId.isValid(id)) throw new AppError(400, 'Invalid request ID.');

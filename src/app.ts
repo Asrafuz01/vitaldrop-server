@@ -47,7 +47,36 @@ export function createApp(): Application {
     next();
   });
 
+  // Rate limiting on auth, AI, public contact form, and avatar uploads
   const aiLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
+  const contactLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 });
+  const uploadLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 15 });
+  const authLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 30 });
+
+  app.use('/api/auth/sign-in', (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'POST' && authLimiter(`in:${req.ip || 'unknown'}`)) {
+      return res.status(429).json({ success: false, message: 'Too many login attempts. Please wait a few minutes.' });
+    }
+    next();
+  });
+  app.use('/api/auth/sign-up', (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'POST' && authLimiter(`up:${req.ip || 'unknown'}`)) {
+      return res.status(429).json({ success: false, message: 'Too many signup attempts. Please wait a few minutes.' });
+    }
+    next();
+  });
+  app.use('/api/contact', (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'POST' && contactLimiter(req.ip || 'unknown')) {
+      return res.status(429).json({ success: false, message: 'Too many messages sent. Please try again later.' });
+    }
+    next();
+  });
+  app.use('/api/upload/avatar', (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'POST' && uploadLimiter(req.ip || 'unknown')) {
+      return res.status(429).json({ success: false, message: 'Too many uploads. Please wait a few minutes.' });
+    }
+    next();
+  });
   app.use('/api/ai/chat', (req: Request, res: Response, next: NextFunction) => {
     if (req.method === 'POST' && aiLimiter(req.ip || 'unknown')) {
       return res.status(429).json({
