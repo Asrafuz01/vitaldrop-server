@@ -97,6 +97,8 @@ export function createApp(): Application {
       success: true,
       service: 'VitalDrop API',
       status: 'healthy',
+      environment: env.NODE_ENV,
+      uptimeSeconds: Math.round(process.uptime()),
       dbConnected: mongoose.connection.readyState === 1,
       timestamp: new Date().toISOString(),
     });
