@@ -7,6 +7,29 @@ import { FundingModel } from '../funding/funding.model.js';
 
 const router = Router();
 
+// Public: lightweight community impact counts (no PII)
+router.get(
+  '/public',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const [activeDonors, pendingRequests, fulfilledRequests, districtsCovered] = await Promise.all([
+      UserModel.countDocuments({ role: 'donor', status: 'active' }),
+      DonationRequestModel.countDocuments({ status: 'pending' }),
+      DonationRequestModel.countDocuments({ status: 'done' }),
+      UserModel.distinct('district', { status: 'active', district: { $ne: '' } }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        activeDonors,
+        pendingRequests,
+        fulfilledRequests,
+        districtsCovered: districtsCovered.length,
+      },
+    });
+  }),
+);
+
 // Admin & Volunteer Dashboard Stats + Daily/Weekly/Monthly Aggregation Charts
 router.get(
   '/overview',
